@@ -1,0 +1,17 @@
+{
+  "name": "WAR MODE Archive",
+  "short_name": "WAR MODE",
+  "description": "Chronological player for War Mode public and private Patreon RSS feeds.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0c0e10",
+  "theme_color": "#0c0e10",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

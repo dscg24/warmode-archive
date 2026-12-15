@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c0e10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>WAR MODE Archive</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge">WM</div>
+        <div>
+          <h1>WAR MODE ARCHIVE</h1>
+          <p class="subtitle">Chronological Public + Private Patreon RSS Player</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnRefresh" class="btn btn-ghost" title="Refresh feeds">Refresh</button>
+        <button id="btnPatreon" class="btn btn-primary">Link Patreon RSS</button>
+        <button id="btnSettings" class="btn btn-ghost" title="Settings & Backup">Settings</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="statusBanner" class="banner hidden"></section>
+
+    <section class="stats-grid" aria-label="Archive statistics">
+      <div class="stat-card">
+        <span class="stat-label">Total Episodes</span>
+        <span id="statTotal" class="stat-value">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Public (Libsyn)</span>
+        <span id="statPublic" class="stat-value">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Patreon Unlocked</span>
+        <span id="statPatreon" class="stat-value accent">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Completed</span>
+        <span id="statPlayed" class="stat-value">0</span>
+      </div>
+    </section>
+
+    <section class="controls-bar">
+      <div class="search-wrap">
+        <input
+          type="search"
+          id="searchInput"
+          placeholder="Search titles, descriptions, guests..."
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="filter-row">
+        <div class="pill-group" role="tablist" aria-label="Source filter">
+          <button class="pill active" data-filter="all">All</button>
+          <button class="pill" data-filter="public">Public</button>
+          <button class="pill" data-filter="patreon">Patreon</button>
+          <button class="pill" data-filter="in_progress">In Progress</button>
+          <button class="pill" data-filter="unplayed">Unplayed</button>
+        </div>
+
+        <div class="control-selects">
+          <select id="yearFilter" aria-label="Filter by year">
+            <option value="all">All Years</option>
+          </select>
+          <select id="sortOrder" aria-label="Sort order">
+            <option value="desc">Newest First</option>
+            <option value="asc">Oldest First (Chronological)</option>
+          </select>
+          <label class="toggle-chip" title="Group matching Pt. 1 and Pt. 2 episodes together">
+            <input type="checkbox" id="groupPairsToggle" checked />
+            <span>Pair Pt. 1 + Pt. 2</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="yearBar" class="year-bar" aria-label="Episodes by year"></div>
+    </section>
+
+    <section id="episodeList" class="episode-list" aria-live="polite"></section>
+  </main>
+
+  <!-- Persistent Bottom Audio Player -->
+  <footer id="playerDock" class="player-dock hidden" aria-label="Audio player">
+    <div class="player-inner">
+      <div class="player-meta">
+        <span id="playerBadge" class="badge">PUBLIC</span>
+        <div class="player-titles">
+          <div id="playerTitle" class="player-title">Select an episode</div>
+          <div id="playerDate" class="player-date"></div>
+        </div>
+      </div>
+
+      <div class="player-controls">
+        <div class="transport-buttons">
+          <button id="btnPrev" class="icon-btn" title="Previous episode" aria-label="Previous episode">Prev</button>
+          <button id="btnBack15" class="icon-btn" title="Rewind 15 seconds" aria-label="Rewind 15 seconds">-15s</button>
+          <button id="btnPlayPause" class="play-btn" title="Play / Pause" aria-label="Play or Pause">Play</button>
+          <button id="btnFwd30" class="icon-btn" title="Forward 30 seconds" aria-label="Forward 30 seconds">+30s</button>
+          <button id="btnNext" class="icon-btn" title="Next episode" aria-label="Next episode">Next</button>
+        </div>
+        <div class="scrubber-row">
+          <span id="timeCurrent" class="time-label">0:00</span>
+          <input type="range" id="seekBar" min="0" max="100" value="0" step="0.1" aria-label="Seek position" />
+          <span id="timeTotal" class="time-label">0:00</span>
+        </div>
+      </div>
+
+      <div class="player-extras">
+        <button id="btnSpeed" class="chip-btn" title="Playback speed">1.0x</button>
+        <label class="autoplay-label" title="Automatically play next episode">
+          <input type="checkbox" id="autoplayToggle" checked />
+          <span>Auto-Next</span>
+        </label>
+      </div>
+    </div>
+    <audio id="audioEl" preload="metadata"></audio>
+  </footer>
+
+  <!-- Patreon RSS Modal -->
+  <div id="patreonModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="patreonModalTitle">
+    <div class="modal-backdrop" data-close="patreonModal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="patreonModalTitle">Link Your Private Patreon RSS</h2>
+        <button class="close-btn" data-close="patreonModal" aria-label="Close">X</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-text">
+          Paid audio is never hosted here. Your private Patreon RSS link stays stored strictly in your browser's
+          <code>localStorage</code> and streams audio directly from Patreon's servers.
+        </p>
+
+        <div class="field-group">
+          <label for="patreonUrlInput">Patreon RSS URL</label>
+          <input
+            type="url"
+            id="patreonUrlInput"
+            placeholder="https://www.patreon.com/rss/WARMODE?auth=..."
+            autocomplete="off"
+          />
+          <small>Find it in Patreon: War Mode membership &rarr; Membership tab &rarr; Listen on other podcast apps &rarr; Copy RSS link.</small>
+        </div>
+
+        <div id="proxyWarning" class="inline-alert hidden">
+          No Cloudflare Worker proxy URL is configured yet. Either deploy <code>worker/cors-proxy.js</code> and paste its URL in Settings, OR use the manual XML import below.
+        </div>
+
+        <div class="modal-actions">
+          <button id="btnSavePatreon" class="btn btn-primary">Save &amp; Sync Feed</button>
+          <button id="btnClearPatreon" class="btn btn-danger hidden">Unlink Patreon</button>
+        </div>
+
+        <hr class="divider" />
+
+        <details class="manual-xml">
+          <summary>No proxy yet? Import Patreon RSS XML manually</summary>
+          <p class="help-text">
+            Open your Patreon RSS link in a browser tab, press <strong>Cmd+S / Ctrl+S</strong> to save the XML file (or copy-paste all text), and load it here. All episodes will unlock locally without a proxy.
+          </p>
+          <div class="field-group">
+            <label for="xmlFileInput">Upload saved RSS .xml file</label>
+            <input type="file" id="xmlFileInput" accept=".xml,.rss,text/xml,application/xml" />
+          </div>
+          <div class="field-group">
+            <label for="xmlPasteInput">Or paste raw XML</label>
+            <textarea id="xmlPasteInput" rows="4" placeholder="<?xml version='1.0' ..."></textarea>
+          </div>
+          <button id="btnImportXml" class="btn btn-ghost">Parse &amp; Load XML</button>
+        </details>
+
+        <div id="patreonStatus" class="modal-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Backup Modal -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-backdrop" data-close="settingsModal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsModalTitle">Settings &amp; Progress Backup</h2>
+        <button class="close-btn" data-close="settingsModal" aria-label="Close">X</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label for="proxyUrlInput">Cloudflare Worker CORS Proxy URL</label>
+          <input
+            type="url"
+            id="proxyUrlInput"
+            placeholder="https://warmode-rss-proxy.yourname.workers.dev"
+            autocomplete="off"
+          />
+          <small>Overrides <code>config.js</code> locally in this browser. Required for live Patreon RSS syncing.</small>
+        </div>
+        <button id="btnSaveProxy" class="btn btn-primary">Save Proxy URL</button>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <label>Listening Progress Backup</label>
+          <p class="help-text">Export your played/in-progress timestamps to transfer between iPhone, iPad, and desktop.</p>
+          <div class="modal-actions">
+            <button id="btnExportState" class="btn btn-ghost">Export JSON</button>
+            <label class="btn btn-ghost file-btn">
+              Import JSON
+              <input type="file" id="importStateInput" accept=".json,application/json" hidden />
+            </label>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <label>Reset Local Data</label>
+          <button id="btnResetAll" class="btn btn-danger">Clear All Progress &amp; Cache</button>
+        </div>
+        <div id="settingsStatus" class="modal-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
