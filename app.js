@@ -10,13 +10,20 @@
     patreonEpisodes: [],
     merged: [],
     filtered: [],
+    duplicateCount: 0,
     filter: "all",
     year: "all",
     sort: "desc",
     search: "",
     groupPairs: true,
+    hideDuplicates: true,
     progress: loadJSON(KEYS.PROGRESS, {}),
-    settings: loadJSON(KEYS.SETTINGS, { speed: 1.0, autoplay: true, groupPairs: true }),
+    settings: loadJSON(KEYS.SETTINGS, {
+      speed: 1.0,
+      autoplay: true,
+      groupPairs: true,
+      hideDuplicates: true
+    }),
     currentEpisode: null,
     lastSaveTs: 0
   };
@@ -33,6 +40,8 @@
     yearBar: document.getElementById("yearBar"),
     sortOrder: document.getElementById("sortOrder"),
     groupPairsToggle: document.getElementById("groupPairsToggle"),
+    hideDuplicatesToggle: null,
+    hideDuplicatesLabel: null,
     episodeList: document.getElementById("episodeList"),
     btnRefresh: document.getElementById("btnRefresh"),
     btnPatreon: document.getElementById("btnPatreon"),
@@ -111,22 +120,135 @@
     node.classList.toggle("error", Boolean(isError));
   }
 
-  // Normalization helpers for Pt. 1 / Pt. 2 matching
+  // Inject "Hide Duplicates" toggle chip next to "Pair Pt. 1 + Pt. 2" without changing index.html
+  function mountHideDuplicatesToggle() {
+    const pairLabel = el.groupPairsToggle ? el.groupPairsToggle.closest("label") : null;
+    if (!pairLabel || !pairLabel.parentElement) return;
+
+    const label = document.createElement("label");
+    label.className = "toggle-chip";
+    label.title = "Hide free / Pt. 1 episodes that were cross-posted to Patreon";
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = "hideDuplicatesToggle";
+    checkbox.checked = state.settings.hideDuplicates !== false;
+    state.hideDuplicates = checkbox.checked;
+
+    const span = document.createElement("span");
+    span.textContent = "Hide Duplicates";
+
+    label.appendChild(checkbox);
+    label.appendChild(span);
+    pairLabel.parentElement.appendChild(label);
+
+    el.hideDuplicatesToggle = checkbox;
+    el.hideDuplicatesLabel = span;
+
+    checkbox.addEventListener("change", (e) => {
+      state.hideDuplicates = e.target.checked;
+      state.settings.hideDuplicates = state.hideDuplicates;
+      saveJSON(KEYS.SETTINGS, state.settings);
+      rebuildAndRender();
+    });
+  }
+
+  // Normalization helpers for Pt. 1 / Pt. 2 matching and cross-feed deduplication
   function parsePartAndKey(title) {
     const raw = (title || "").trim();
     const partRegex = /[\(\[\-\s]*(?:pt\.?|part)\s*([123])[\)\]]*/i;
     const match = raw.match(partRegex);
-    let part = match ? parseInt(match[1], 10) : null;
+    const part = match ? parseInt(match[1], 10) : null;
 
-    let cleaned = raw
+    const isPaytchLabeled = /\b(?:paytch|patreon|bonus)\b/i.test(raw);
+    const isFreeLabeled = /(?:[\(\[\-\s]|^)(?:free(?:\s+ep(?:isode)?)?|public)(?:[\)\]\-\s]|$)/i.test(raw);
+
+    const cleaned = raw
+      .replace(/^ep(?:isode)?\.?\s*\d+\s*[-:\s]+/i, "")
       .replace(partRegex, " ")
-      .replace(/[\(\[\-\s]*(?:paytch|patreon|bonus)[\)\]]*/gi, " ")
+      .replace(/[\(\[\-\s]*(?:paytch|patreon|bonus|free(?:\s+ep(?:isode)?)?|public)[\)\]]*/gi, " ")
       .replace(/[^a-z0-9\s]/gi, " ")
       .replace(/\s+/g, " ")
       .trim()
       .toLowerCase();
 
-    return { part, pairKey: cleaned };
+    return { part, pairKey: cleaned, isPaytchLabeled, isFreeLabeled };
+  }
+
+  function normalizeFullTitle(title) {
+    return (title || "")
+      .replace(/^ep(?:isode)?\.?\s*\d+\s*[-:\s]+/i, "")
+      .replace(/[^a-z0-9\s]/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function enrichEpisode(ep, source) {
+    const parsed = parsePartAndKey(ep.title);
+    return {
+      ...ep,
+      source: source || ep.source,
+      id: ep.id || `${source || ep.source}:${ep.guid || ep.audioUrl}`,
+      part: ep.part ?? parsed.part,
+      pairKey: parsed.pairKey || ep.pairKey || "",
+      isPaytchLabeled: parsed.isPaytchLabeled,
+      isFreeLabeled: parsed.isFreeLabeled
+    };
+  }
+
+  // Detect whether a Patreon item is a cross-posted duplicate of a public Libsyn episode
+  function findDuplicatePublicMatch(pat, publicByKey) {
+    if (!pat.pairKey || pat.pairKey.length < 3) return null;
+    const candidates = publicByKey.get(pat.pairKey);
+    if (!candidates || candidates.length === 0) return null;
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const patFull = normalizeFullTitle(pat.title);
+
+    for (const pub of candidates) {
+      // Never treat a Patreon Pt. 2 / Pt. 3 as a duplicate of a Pt. 1 or unnumbered episode
+      if (pat.part && pat.part >= 2 && pub.part !== pat.part) continue;
+
+      // Never hide episodes explicitly labeled Paytch / Patreon / Bonus unless public shares that exact label
+      if (pat.isPaytchLabeled && !pub.isPaytchLabeled) continue;
+
+      // Require close publish dates when both timestamps are available
+      const hasBothDates = Boolean(pat.timestamp && pub.timestamp);
+      const dayDiff = hasBothDates ? Math.abs(pat.timestamp - pub.timestamp) / DAY_MS : 0;
+      if (hasBothDates && dayDiff > 21) continue;
+
+      const hasBothDurations = pat.duration > 60 && pub.duration > 60;
+      const durDiff = hasBothDurations ? Math.abs(pat.duration - pub.duration) : null;
+
+      // Rule 1: Patreon item explicitly says Pt. 1 (cross-post of the free Pt. 1)
+      if (pat.part === 1) {
+        if (!hasBothDurations || durDiff <= 300) return pub;
+      }
+
+      // Rule 2: Patreon item explicitly says Free / Public
+      if (pat.isFreeLabeled) {
+        if (!hasBothDurations || durDiff <= 300) return pub;
+      }
+
+      // Rule 3: Exact same audio length (within 20 seconds) for the same episode title
+      if (hasBothDurations && durDiff <= 20) {
+        return pub;
+      }
+
+      // Rule 4: Both unnumbered with identical full title within 10 days (when duration is missing on one feed)
+      if (
+        pat.part === null &&
+        pub.part === null &&
+        !hasBothDurations &&
+        (!hasBothDates || dayDiff <= 10) &&
+        patFull === normalizeFullTitle(pub.title)
+      ) {
+        return pub;
+      }
+    }
+
+    return null;
   }
 
   function parseDurationSeconds(str) {
@@ -206,22 +328,24 @@
       const durationSec = parseDurationSeconds(getChildText(item, "duration"));
       const rawDesc = getChildText(item, "encoded") || getChildText(item, "description");
       const description = stripHtml(rawDesc).slice(0, 420);
-      const { part, pairKey } = parsePartAndKey(title);
 
-      episodes.push({
-        id: `${source}:${guid}`,
-        guid,
-        source,
-        title,
-        pubDate: ts ? new Date(ts).toISOString() : "",
-        timestamp: Number.isFinite(ts) ? ts : 0,
-        year: ts ? new Date(ts).getFullYear() : 0,
-        duration: durationSec,
-        description,
-        audioUrl,
-        part,
-        pairKey
-      });
+      episodes.push(
+        enrichEpisode(
+          {
+            id: `${source}:${guid}`,
+            guid,
+            source,
+            title,
+            pubDate: ts ? new Date(ts).toISOString() : "",
+            timestamp: Number.isFinite(ts) ? ts : 0,
+            year: ts ? new Date(ts).getFullYear() : 0,
+            duration: durationSec,
+            description,
+            audioUrl
+          },
+          source
+        )
+      );
     }
 
     return episodes;
@@ -234,16 +358,7 @@
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.episodes) && data.episodes.length > 0) {
-          state.publicEpisodes = data.episodes.map((ep) => {
-            const parsed = parsePartAndKey(ep.title);
-            return {
-              ...ep,
-              source: "public",
-              id: ep.id || `public:${ep.guid || ep.audioUrl}`,
-              part: ep.part ?? parsed.part,
-              pairKey: ep.pairKey || parsed.pairKey
-            };
-          });
+          state.publicEpisodes = data.episodes.map((ep) => enrichEpisode(ep, "public"));
           return true;
         }
       }
@@ -309,7 +424,8 @@
       rebuildAndRender();
       updatePatreonButtonState();
       if (!silent) {
-        setModalStatus(el.patreonStatus, `Unlocked ${episodes.length} Patreon episodes.`, false);
+        const dupNote = state.duplicateCount > 0 ? ` (${state.duplicateCount} free duplicates hidden)` : "";
+        setModalStatus(el.patreonStatus, `Unlocked ${episodes.length} Patreon episodes${dupNote}.`, false);
       }
     } catch (err) {
       if (!silent) {
@@ -323,15 +439,16 @@
   function loadCachedPatreon() {
     const cached = loadJSON(KEYS.PATREON_CACHE, []);
     if (Array.isArray(cached) && cached.length > 0) {
-      state.patreonEpisodes = cached;
+      state.patreonEpisodes = cached.map((ep) => enrichEpisode(ep, "patreon"));
     }
     updatePatreonButtonState();
   }
 
   function updatePatreonButtonState() {
     const hasPatreon = state.patreonEpisodes.length > 0;
+    const visiblePatreon = state.merged.filter((e) => e.source === "patreon").length;
     el.btnPatreon.textContent = hasPatreon
-      ? `Patreon Linked (${state.patreonEpisodes.length})`
+      ? `Patreon Linked (${visiblePatreon || state.patreonEpisodes.length})`
       : "Link Patreon RSS";
     el.btnClearPatreon.classList.toggle(
       "hidden",
@@ -339,16 +456,57 @@
     );
   }
 
-  // Merge, Filter, Sort, Render
+  // Merge, Deduplicate, Filter, Sort, Render
   function rebuildAndRender() {
     const seen = new Set();
     const combined = [];
+    const publicByKey = new Map();
+    let progressMigrated = false;
 
-    for (const ep of [...state.publicEpisodes, ...state.patreonEpisodes]) {
+    for (const rawPub of state.publicEpisodes) {
+      const ep = enrichEpisode(rawPub, "public");
       const dedupeKey = ep.audioUrl || ep.id;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
       combined.push(ep);
+
+      if (ep.pairKey && ep.pairKey.length >= 3) {
+        if (!publicByKey.has(ep.pairKey)) publicByKey.set(ep.pairKey, []);
+        publicByKey.get(ep.pairKey).push(ep);
+      }
+    }
+
+    let dupCount = 0;
+    for (const rawPat of state.patreonEpisodes) {
+      const ep = enrichEpisode(rawPat, "patreon");
+      const dedupeKey = ep.audioUrl || ep.id;
+      if (seen.has(dedupeKey)) continue;
+
+      const matchedPub = findDuplicatePublicMatch(ep, publicByKey);
+      if (matchedPub) {
+        dupCount += 1;
+        // Carry over listening progress if user previously played the Patreon duplicate
+        const patProg = state.progress[ep.id];
+        const pubProg = state.progress[matchedPub.id];
+        if (patProg && (!pubProg || (!pubProg.played && (patProg.played || (patProg.currentTime || 0) > (pubProg.currentTime || 0))))) {
+          state.progress[matchedPub.id] = { ...patProg };
+          progressMigrated = true;
+        }
+        if (state.hideDuplicates) continue;
+      }
+
+      seen.add(dedupeKey);
+      combined.push({ ...ep, isDuplicate: Boolean(matchedPub) });
+    }
+
+    if (progressMigrated) {
+      saveJSON(KEYS.PROGRESS, state.progress);
+    }
+
+    state.duplicateCount = dupCount;
+    if (el.hideDuplicatesLabel) {
+      el.hideDuplicatesLabel.textContent =
+        dupCount > 0 ? `Hide Duplicates (${dupCount})` : "Hide Duplicates";
     }
 
     combined.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
@@ -356,6 +514,7 @@
 
     if (combined.length > 0) showBanner("");
 
+    updatePatreonButtonState();
     populateYears();
     updateStats();
     applyFiltersAndRender();
@@ -435,7 +594,6 @@
     const blocks = [];
     const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
 
-    // Index by pairKey for fast lookup
     const byKey = new Map();
     for (const ep of episodes) {
       if (!ep.pairKey || ep.pairKey.length < 3) continue;
@@ -451,14 +609,23 @@
           !used.has(other.id) &&
           other.id !== ep.id &&
           other.source !== ep.source &&
+          !other.isDuplicate &&
+          !ep.isDuplicate &&
+          !(ep.part && other.part && ep.part === other.part) &&
           Math.abs((other.timestamp || 0) - (ep.timestamp || 0)) <= TEN_DAYS_MS
       );
 
       if (candidates.length > 0) {
+        // Prefer an explicit Pt. 2 partner over an unnumbered one
+        candidates.sort((a, b) => {
+          const aScore = a.part === 2 ? 0 : 1;
+          const bScore = b.part === 2 ? 0 : 1;
+          return aScore - bScore;
+        });
         const partner = candidates[0];
         used.add(ep.id);
         used.add(partner.id);
-        // Always order Pt. 1 (Public) before Pt. 2 (Patreon) inside the pair card
+
         const pair = [ep, partner].sort((a, b) => {
           if (a.part && b.part && a.part !== b.part) return a.part - b.part;
           if (a.source !== b.source) return a.source === "public" ? -1 : 1;
@@ -492,6 +659,7 @@
         <div class="ep-body">
           <div class="ep-meta-top">
             <span class="badge ${badgeClass}">${badgeLabel}</span>
+            ${ep.isDuplicate ? `<span class="badge">DUPLICATE</span>` : ""}
             <span>${formatDate(ep.timestamp)}</span>
             ${dur ? `<span>&middot; ${formatTime(dur)}</span>` : ""}
             ${prog.currentTime > 10 && !prog.played ? `<span>&middot; Resume ${formatTime(prog.currentTime)}</span>` : ""}
@@ -514,7 +682,6 @@
     const filtered = getFilteredList();
     const blocks = buildDisplayBlocks(filtered);
 
-    // Flatten rendered order for Prev/Next auto-advance
     state.filtered = blocks.flatMap((b) => b.episodes);
 
     if (blocks.length === 0) {
@@ -546,7 +713,6 @@
     const ep = state.merged.find((e) => e.id === epId);
     if (!ep) return;
 
-    // Toggle play/pause if clicking currently loaded episode
     if (state.currentEpisode && state.currentEpisode.id === ep.id) {
       if (el.audio.paused) {
         el.audio.play().catch(console.warn);
@@ -669,6 +835,8 @@
 
   // Wire up events
   function bindEvents() {
+    mountHideDuplicatesToggle();
+
     el.searchInput.addEventListener("input", (e) => {
       state.search = e.target.value;
       applyFiltersAndRender();
@@ -918,9 +1086,10 @@
       state.patreonEpisodes = episodes;
       saveJSON(KEYS.PATREON_CACHE, episodes);
       localStorage.setItem(KEYS.PATREON_SYNCED_AT, String(Date.now()));
-      updatePatreonButtonState();
       rebuildAndRender();
-      setModalStatus(el.patreonStatus, `Imported ${episodes.length} Patreon episodes locally.`, false);
+      updatePatreonButtonState();
+      const dupNote = state.duplicateCount > 0 ? ` (${state.duplicateCount} free duplicates hidden)` : "";
+      setModalStatus(el.patreonStatus, `Imported ${episodes.length} Patreon episodes locally${dupNote}.`, false);
     } catch (err) {
       setModalStatus(el.patreonStatus, err.message || "Failed to parse XML.", true);
     }
@@ -933,7 +1102,6 @@
     await loadPublicFeed();
     rebuildAndRender();
 
-    // Background refresh Patreon RSS if synced more than 3 hours ago
     const savedUrl = localStorage.getItem(KEYS.PATREON_URL);
     const lastSync = Number(localStorage.getItem(KEYS.PATREON_SYNCED_AT) || 0);
     if (savedUrl && getProxyUrl() && Date.now() - lastSync > 3 * 60 * 60 * 1000) {
