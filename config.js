@@ -8,7 +8,7 @@ window.WM_CONFIG = {
   PUBLIC_JSON_PATH: "./data/public_episodes.json",
   PUBLIC_RSS_URL: "https://warmode.libsyn.com/rss",
   // Set this to your deployed Cloudflare Worker URL (no trailing slash)
-  PROXY_URL: "",
+  PROXY_URL: "https://warmode-rss-proxy.dscg24.workers.dev",
   STORAGE_KEYS: {
     PATREON_URL: "wm_patreon_rss_url",
     PATREON_CACHE: "wm_patreon_episodes_cache",
