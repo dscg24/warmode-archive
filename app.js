@@ -5,6 +5,11 @@
   const KEYS = CFG.STORAGE_KEYS;
   const SPEEDS = [1.0, 1.25, 1.5, 1.75, 2.0];
 
+  const ICON_PLAY_MINI = '<polygon points="7,4 20,12 7,20" />';
+  const ICON_PAUSE_MINI = '<rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" />';
+  const ICON_PLAY_FULL = '<polygon points="9,5 27,16 9,27" />';
+  const ICON_PAUSE_FULL = '<rect x="7" y="5" width="6" height="22" rx="1.5" /><rect x="19" y="5" width="6" height="22" rx="1.5" />';
+
   const state = {
     publicEpisodes: [],
     patreonEpisodes: [],
@@ -17,6 +22,8 @@
     search: "",
     groupPairs: true,
     hideDuplicates: true,
+    playerExpanded: false,
+    showingNotes: false,
     progress: loadJSON(KEYS.PROGRESS, {}),
     settings: loadJSON(KEYS.SETTINGS, {
       speed: 1.0,
@@ -46,21 +53,44 @@
     btnRefresh: document.getElementById("btnRefresh"),
     btnPatreon: document.getElementById("btnPatreon"),
     btnSettings: document.getElementById("btnSettings"),
-    // Player
+    // Mini-Player
     playerDock: document.getElementById("playerDock"),
+    miniProgressFill: document.getElementById("miniProgressFill"),
+    miniExpandArea: document.getElementById("miniExpandArea"),
+    miniBack15: document.getElementById("miniBack15"),
+    btnExpandPlayer: document.getElementById("btnExpandPlayer"),
     playerBadge: document.getElementById("playerBadge"),
     playerTitle: document.getElementById("playerTitle"),
     playerDate: document.getElementById("playerDate"),
-    btnPrev: document.getElementById("btnPrev"),
-    btnBack15: document.getElementById("btnBack15"),
     btnPlayPause: document.getElementById("btnPlayPause"),
-    btnFwd30: document.getElementById("btnFwd30"),
-    btnNext: document.getElementById("btnNext"),
+    miniPlayIcon: document.getElementById("miniPlayIcon"),
+    // Full-Screen Player
+    fullPlayer: document.getElementById("fullPlayer"),
+    fpSheet: document.getElementById("fpSheet"),
+    fpHandleZone: document.getElementById("fpHandleZone"),
+    fpCloseBtn: document.getElementById("fpCloseBtn"),
+    fpGrabber: document.getElementById("fpGrabber"),
+    fpArtworkWrap: document.getElementById("fpArtworkWrap"),
+    fpNotesPanel: document.getElementById("fpNotesPanel"),
+    fpNotesBody: document.getElementById("fpNotesBody"),
+    fpDate: document.getElementById("fpDate"),
+    fpTitle: document.getElementById("fpTitle"),
+    fpSourceText: document.getElementById("fpSourceText"),
+    fpPlayedTag: document.getElementById("fpPlayedTag"),
     seekBar: document.getElementById("seekBar"),
     timeCurrent: document.getElementById("timeCurrent"),
-    timeTotal: document.getElementById("timeTotal"),
+    timeRemaining: document.getElementById("timeRemaining"),
     btnSpeed: document.getElementById("btnSpeed"),
-    autoplayToggle: document.getElementById("autoplayToggle"),
+    btnBack15: document.getElementById("btnBack15"),
+    fpPlayPause: document.getElementById("fpPlayPause"),
+    fpPlayIcon: document.getElementById("fpPlayIcon"),
+    btnFwd30: document.getElementById("btnFwd30"),
+    btnPrev: document.getElementById("btnPrev"),
+    btnNext: document.getElementById("btnNext"),
+    fpNotesBtn: document.getElementById("fpNotesBtn"),
+    fpPlayedBtn: document.getElementById("fpPlayedBtn"),
+    fpPlayedBtnLabel: document.getElementById("fpPlayedBtnLabel"),
+    fpAutoplayBtn: document.getElementById("fpAutoplayBtn"),
     audio: document.getElementById("audioEl"),
     // Patreon modal
     patreonModal: document.getElementById("patreonModal"),
@@ -120,7 +150,6 @@
     node.classList.toggle("error", Boolean(isError));
   }
 
-  // Inject "Hide Duplicates" toggle chip next to "Pair Pt. 1 + Pt. 2" without changing index.html
   function mountHideDuplicatesToggle() {
     const pairLabel = el.groupPairsToggle ? el.groupPairsToggle.closest("label") : null;
     if (!pairLabel || !pairLabel.parentElement) return;
@@ -767,7 +796,88 @@
   }
 
   // Audio Player Engine
-  function playEpisode(epId) {
+  function formatLongDate(ts) {
+    if (!ts) return "";
+    return new Date(ts).toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "long",
+      day: "numeric"
+    });
+  }
+
+  function formatSpeedLabel(spd) {
+    const n = Number(spd) || 1;
+    return `${Number.isInteger(n) ? n : n}x`;
+  }
+
+  function updateScrubberFill(pct) {
+    const safePct = Math.max(0, Math.min(100, pct || 0));
+    if (el.seekBar) {
+      el.seekBar.style.background = `linear-gradient(to right, #ffffff 0%, #ffffff ${safePct}%, rgba(255,255,255,0.22) ${safePct}%, rgba(255,255,255,0.22) 100%)`;
+    }
+    if (el.miniProgressFill) {
+      el.miniProgressFill.style.width = `${safePct.toFixed(2)}%`;
+    }
+  }
+
+  function syncPlayButtonIcons(isPlaying) {
+    if (el.miniPlayIcon) {
+      el.miniPlayIcon.innerHTML = isPlaying ? ICON_PAUSE_MINI : ICON_PLAY_MINI;
+    }
+    if (el.fpPlayIcon) {
+      el.fpPlayIcon.innerHTML = isPlaying ? ICON_PAUSE_FULL : ICON_PLAY_FULL;
+    }
+  }
+
+  function syncFullPlayerMetadata() {
+    const ep = state.currentEpisode;
+    if (!ep) return;
+    const isPatreon = ep.source === "patreon";
+    const isPlayed = Boolean(state.progress[ep.id]?.played);
+
+    el.playerTitle.textContent = ep.title;
+    el.playerDate.textContent = `${formatDate(ep.timestamp)}${ep.duration ? " • " + formatTime(ep.duration) : ""}`;
+    el.playerBadge.textContent = isPatreon ? "PATREON" : "PUBLIC";
+    el.playerBadge.className = `badge ${isPatreon ? "badge-patreon" : "badge-public"}`;
+
+    el.fpDate.textContent = formatLongDate(ep.timestamp);
+    el.fpTitle.textContent = ep.title;
+    el.fpSourceText.textContent = isPatreon ? "WAR MODE • PATREON" : "WAR MODE • PUBLIC";
+    el.fpSourceText.className = `fp-source ${isPatreon ? "is-patreon" : "is-public"}`;
+    el.fpPlayedTag.classList.toggle("hidden", !isPlayed);
+
+    el.fpNotesBody.textContent = ep.description || "No show notes available for this episode.";
+
+    el.fpPlayedBtn.classList.toggle("is-played", isPlayed);
+    el.fpPlayedBtnLabel.textContent = isPlayed ? "Unplay" : "Played";
+
+    const autoOn = state.settings.autoplay !== false;
+    el.fpAutoplayBtn.classList.toggle("active", autoOn);
+  }
+
+  function openFullPlayer() {
+    if (!state.currentEpisode) return;
+    state.playerExpanded = true;
+    syncFullPlayerMetadata();
+    el.fullPlayer.classList.remove("hidden");
+    document.body.classList.add("player-expanded");
+  }
+
+  function closeFullPlayer() {
+    state.playerExpanded = false;
+    el.fullPlayer.classList.add("hidden");
+    el.fpSheet.style.transform = "";
+    document.body.classList.remove("player-expanded");
+  }
+
+  function setNotesVisible(show) {
+    state.showingNotes = Boolean(show);
+    el.fpArtworkWrap.classList.toggle("hidden", state.showingNotes);
+    el.fpNotesPanel.classList.toggle("hidden", !state.showingNotes);
+    el.fpNotesBtn.classList.toggle("active", state.showingNotes);
+  }
+
+  function playEpisode(epId, autoExpand) {
     const ep = state.merged.find((e) => e.id === epId);
     if (!ep) return;
 
@@ -777,15 +887,14 @@
       } else {
         el.audio.pause();
       }
+      if (autoExpand) openFullPlayer();
       return;
     }
 
     state.currentEpisode = ep;
+    setNotesVisible(false);
     el.playerDock.classList.remove("hidden");
-    el.playerTitle.textContent = ep.title;
-    el.playerDate.textContent = `${formatDate(ep.timestamp)}${ep.duration ? " • " + formatTime(ep.duration) : ""}`;
-    el.playerBadge.textContent = ep.source === "patreon" ? "PATREON" : "PUBLIC";
-    el.playerBadge.className = `badge ${ep.source === "patreon" ? "badge-patreon" : "badge-public"}`;
+    syncFullPlayerMetadata();
 
     const saved = state.progress[ep.id];
     const resumeAt = saved && !saved.played && saved.currentTime > 5 ? saved.currentTime : 0;
@@ -793,11 +902,26 @@
     el.audio.src = ep.audioUrl;
     el.audio.playbackRate = state.settings.speed || 1.0;
 
+    const initDur = ep.duration || 0;
+    el.timeCurrent.textContent = formatTime(resumeAt);
+    el.timeRemaining.textContent = `-${formatTime(Math.max(0, initDur - resumeAt))}`;
+    const initPct = initDur > 0 ? (resumeAt / initDur) * 100 : 0;
+    el.seekBar.value = initPct.toFixed(2);
+    updateScrubberFill(initPct);
+
     const onMeta = () => {
-      if (resumeAt > 0 && resumeAt < (el.audio.duration || Infinity) - 10) {
+      const dur = el.audio.duration || ep.duration || 0;
+      if (resumeAt > 0 && resumeAt < (dur || Infinity) - 10) {
         el.audio.currentTime = resumeAt;
       }
-      el.timeTotal.textContent = formatTime(el.audio.duration || ep.duration);
+      const cur = el.audio.currentTime || 0;
+      el.timeCurrent.textContent = formatTime(cur);
+      el.timeRemaining.textContent = `-${formatTime(Math.max(0, dur - cur))}`;
+      if (dur > 0) {
+        const pct = (cur / dur) * 100;
+        el.seekBar.value = pct.toFixed(2);
+        updateScrubberFill(pct);
+      }
       el.audio.removeEventListener("loadedmetadata", onMeta);
     };
     el.audio.addEventListener("loadedmetadata", onMeta);
@@ -809,11 +933,12 @@
 
     updateMediaSession(ep);
     applyFiltersAndRender();
+    if (autoExpand) openFullPlayer();
   }
 
   function updateMediaSession(ep) {
     if (!("mediaSession" in navigator)) return;
-    const iconAbsUrl = new URL("./icon.png", window.location.href).href;
+    const iconAbsUrl = new URL("./icon.png?v=5", window.location.href).href;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: ep.title,
       artist: "WAR MODE",
@@ -832,16 +957,22 @@
 
   function seekBy(delta) {
     if (!el.audio.src) return;
-    const next = Math.max(0, Math.min(el.audio.duration || 0, el.audio.currentTime + delta));
+    const dur = el.audio.duration || state.currentEpisode?.duration || 0;
+    const next = Math.max(0, Math.min(dur || 0, el.audio.currentTime + delta));
     el.audio.currentTime = next;
   }
 
-  function playAdjacent(step) {
-    if (!state.currentEpisode || state.filtered.length === 0) return;
+  function getAdjacentEpisodeId(step) {
+    if (!state.currentEpisode || state.filtered.length === 0) return null;
     const idx = state.filtered.findIndex((e) => e.id === state.currentEpisode.id);
-    if (idx === -1) return;
+    if (idx === -1) return null;
     const target = state.filtered[idx + step];
-    if (target) playEpisode(target.id);
+    return target ? target.id : null;
+  }
+
+  function playAdjacent(step) {
+    const targetId = getAdjacentEpisodeId(step);
+    if (targetId) playEpisode(targetId, false);
   }
 
   function persistCurrentProgress(forcePlayed) {
@@ -859,6 +990,7 @@
     };
     saveJSON(KEYS.PROGRESS, state.progress);
     updateStats();
+    syncFullPlayerMetadata();
   }
 
   function togglePlayed(epId) {
@@ -871,6 +1003,9 @@
     };
     saveJSON(KEYS.PROGRESS, state.progress);
     updateStats();
+    if (state.currentEpisode && state.currentEpisode.id === epId) {
+      syncFullPlayerMetadata();
+    }
     applyFiltersAndRender();
   }
 
@@ -895,9 +1030,48 @@
     if (m) m.classList.add("hidden");
   }
 
+  // Swipe-down gesture to dismiss full-screen Now Playing sheet
+  function bindSwipeDismiss() {
+    let startY = null;
+    let deltaY = 0;
+
+    const onStart = (e) => {
+      if (!state.playerExpanded) return;
+      if (e.target.closest("input, button, .fp-notes-panel")) return;
+      startY = e.touches[0].clientY;
+      deltaY = 0;
+      el.fpSheet.style.transition = "none";
+    };
+
+    const onMove = (e) => {
+      if (startY === null) return;
+      deltaY = e.touches[0].clientY - startY;
+      if (deltaY > 0) {
+        el.fpSheet.style.transform = `translateY(${deltaY}px)`;
+      }
+    };
+
+    const onEnd = () => {
+      if (startY === null) return;
+      el.fpSheet.style.transition = "transform 0.2s ease";
+      if (deltaY > 85) {
+        closeFullPlayer();
+      } else {
+        el.fpSheet.style.transform = "";
+      }
+      startY = null;
+      deltaY = 0;
+    };
+
+    el.fpSheet.addEventListener("touchstart", onStart, { passive: true });
+    el.fpSheet.addEventListener("touchmove", onMove, { passive: true });
+    el.fpSheet.addEventListener("touchend", onEnd, { passive: true });
+  }
+
   // Wire up events
   function bindEvents() {
     mountHideDuplicatesToggle();
+    bindSwipeDismiss();
 
     el.searchInput.addEventListener("input", (e) => {
       state.search = e.target.value;
@@ -944,11 +1118,16 @@
 
     el.episodeList.addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-action]");
-      if (!btn) return;
-      const action = btn.dataset.action;
-      const id = btn.dataset.id;
-      if (action === "play") playEpisode(id);
-      if (action === "toggle-played") togglePlayed(id);
+      if (btn) {
+        const action = btn.dataset.action;
+        const id = btn.dataset.id;
+        if (action === "play") playEpisode(id, false);
+        if (action === "toggle-played") togglePlayed(id);
+        return;
+      }
+      // Tapping the active episode card opens the full-screen player
+      const card = e.target.closest(".episode-card.playing");
+      if (card) openFullPlayer();
     });
 
     // Header actions
@@ -1054,57 +1233,84 @@
       setModalStatus(el.settingsStatus, "Local browser data cleared.", false);
     });
 
-    // Player controls
-    el.btnPlayPause.addEventListener("click", () => {
+    // Mini & Full Player controls
+    const togglePlay = () => {
       if (!el.audio.src) return;
       if (el.audio.paused) el.audio.play();
       else el.audio.pause();
-    });
+    };
+
+    el.btnPlayPause.addEventListener("click", togglePlay);
+    el.fpPlayPause.addEventListener("click", togglePlay);
+    el.miniBack15.addEventListener("click", () => seekBy(-15));
     el.btnBack15.addEventListener("click", () => seekBy(-15));
     el.btnFwd30.addEventListener("click", () => seekBy(30));
     el.btnPrev.addEventListener("click", () => playAdjacent(-1));
     el.btnNext.addEventListener("click", () => playAdjacent(1));
 
-    el.seekBar.addEventListener("input", () => {
-      if (!el.audio.duration) return;
-      el.audio.currentTime = (parseFloat(el.seekBar.value) / 100) * el.audio.duration;
+    el.miniExpandArea.addEventListener("click", openFullPlayer);
+    el.miniExpandArea.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openFullPlayer();
+      }
+    });
+    el.btnExpandPlayer.addEventListener("click", openFullPlayer);
+    el.fpCloseBtn.addEventListener("click", closeFullPlayer);
+    el.fpGrabber.addEventListener("click", closeFullPlayer);
+
+    el.fpNotesBtn.addEventListener("click", () => setNotesVisible(!state.showingNotes));
+    el.fpPlayedBtn.addEventListener("click", () => {
+      if (state.currentEpisode) togglePlayed(state.currentEpisode.id);
+    });
+    el.fpAutoplayBtn.addEventListener("click", () => {
+      state.settings.autoplay = !(state.settings.autoplay !== false);
+      saveJSON(KEYS.SETTINGS, state.settings);
+      el.fpAutoplayBtn.classList.toggle("active", state.settings.autoplay !== false);
     });
 
-    el.btnSpeed.textContent = `${(state.settings.speed || 1.0).toFixed(2).replace(/\.00$/, ".0")}x`;
+    el.seekBar.addEventListener("input", () => {
+      const dur = el.audio.duration || state.currentEpisode?.duration || 0;
+      if (!dur) return;
+      const pct = parseFloat(el.seekBar.value);
+      const targetSec = (pct / 100) * dur;
+      el.audio.currentTime = targetSec;
+      el.timeCurrent.textContent = formatTime(targetSec);
+      el.timeRemaining.textContent = `-${formatTime(Math.max(0, dur - targetSec))}`;
+      updateScrubberFill(pct);
+    });
+
+    el.btnSpeed.textContent = formatSpeedLabel(state.settings.speed || 1.0);
     el.btnSpeed.addEventListener("click", () => {
       const curIdx = SPEEDS.indexOf(state.settings.speed || 1.0);
       const nextSpeed = SPEEDS[(curIdx + 1) % SPEEDS.length];
       state.settings.speed = nextSpeed;
       el.audio.playbackRate = nextSpeed;
-      el.btnSpeed.textContent = `${nextSpeed}x`;
-      saveJSON(KEYS.SETTINGS, state.settings);
-    });
-
-    el.autoplayToggle.checked = state.settings.autoplay !== false;
-    el.autoplayToggle.addEventListener("change", (e) => {
-      state.settings.autoplay = e.target.checked;
+      el.btnSpeed.textContent = formatSpeedLabel(nextSpeed);
       saveJSON(KEYS.SETTINGS, state.settings);
     });
 
     // Audio events
     el.audio.addEventListener("play", () => {
-      el.btnPlayPause.textContent = "Pause";
+      syncPlayButtonIcons(true);
       applyFiltersAndRender();
     });
 
     el.audio.addEventListener("pause", () => {
-      el.btnPlayPause.textContent = "Play";
+      syncPlayButtonIcons(false);
       persistCurrentProgress(false);
       applyFiltersAndRender();
     });
 
     el.audio.addEventListener("timeupdate", () => {
       const cur = el.audio.currentTime || 0;
-      const dur = el.audio.duration || 0;
+      const dur = el.audio.duration || state.currentEpisode?.duration || 0;
       el.timeCurrent.textContent = formatTime(cur);
       if (dur > 0) {
-        el.timeTotal.textContent = formatTime(dur);
-        el.seekBar.value = ((cur / dur) * 100).toFixed(2);
+        const pct = (cur / dur) * 100;
+        el.timeRemaining.textContent = `-${formatTime(Math.max(0, dur - cur))}`;
+        el.seekBar.value = pct.toFixed(2);
+        updateScrubberFill(pct);
       }
       const now = Date.now();
       if (now - state.lastSaveTs > 5000) {
@@ -1114,17 +1320,22 @@
     });
 
     el.audio.addEventListener("ended", () => {
+      // Grab next episode ID BEFORE marking played & re-filtering (fixes Unplayed / In Progress Auto-Next)
+      const nextId = state.settings.autoplay !== false ? getAdjacentEpisodeId(1) : null;
+      syncPlayButtonIcons(false);
       persistCurrentProgress(true);
       applyFiltersAndRender();
-      if (state.settings.autoplay !== false) {
-        playAdjacent(1);
+      if (nextId) {
+        playEpisode(nextId, false);
       }
     });
 
-    // Keyboard shortcuts when not typing in an input
+    // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-      if (e.code === "Space" && el.audio.src) {
+      if (e.key === "Escape" && state.playerExpanded) {
+        closeFullPlayer();
+      } else if (e.code === "Space" && el.audio.src) {
         e.preventDefault();
         el.audio.paused ? el.audio.play() : el.audio.pause();
       } else if (e.code === "ArrowLeft" && el.audio.src) {

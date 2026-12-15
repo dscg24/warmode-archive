@@ -1,12 +1,13 @@
-const CACHE_NAME = "warmode-archive-v4";
+const CACHE_NAME = "warmode-archive-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css",
+  "./styles.css?v=5",
   "./config.js",
-  "./app.js",
-  "./manifest.json",
-  "./icon.png"
+  "./app.js?v=5",
+  "./manifest.json?v=5",
+  "./icon.png?v=5",
+  "./apple-touch-icon.png?v=5"
 ];
 
 self.addEventListener("install", (event) => {
@@ -27,12 +28,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Only cache same-origin app shell files; bypass audio, proxy, and JSON data
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith(".json") && !url.pathname.endsWith("manifest.json")) return;
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then((response) => {
         if (response.ok && event.request.method === "GET") {
           const clone = response.clone();
