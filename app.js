@@ -813,10 +813,14 @@
 
   function updateMediaSession(ep) {
     if (!("mediaSession" in navigator)) return;
+    const iconAbsUrl = new URL("./icon.png", window.location.href).href;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: ep.title,
       artist: "WAR MODE",
-      album: ep.source === "patreon" ? "WAR MODE (Patreon)" : "WAR MODE (Public)"
+      album: ep.source === "patreon" ? "WAR MODE (Patreon)" : "WAR MODE (Public)",
+      artwork: [
+        { src: iconAbsUrl, sizes: "512x512", type: "image/png" }
+      ]
     });
     navigator.mediaSession.setActionHandler("play", () => el.audio.play());
     navigator.mediaSession.setActionHandler("pause", () => el.audio.pause());

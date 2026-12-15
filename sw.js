@@ -1,4 +1,4 @@
-const CACHE_NAME = "warmode-archive-v3";
+const CACHE_NAME = "warmode-archive-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -6,7 +6,7 @@ const APP_SHELL = [
   "./config.js",
   "./app.js",
   "./manifest.json",
-  "./icon.svg"
+  "./icon.png"
 ];
 
 self.addEventListener("install", (event) => {
