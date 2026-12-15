@@ -1,4 +1,4 @@
-const CACHE_NAME = "warmode-archive-v2";
+const CACHE_NAME = "warmode-archive-v3";
 const APP_SHELL = [
   "./",
   "./index.html",

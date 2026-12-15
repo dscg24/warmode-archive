@@ -153,7 +153,7 @@
     });
   }
 
-  // Normalization helpers for Pt. 1 / Pt. 2 matching and cross-feed deduplication
+  // Normalization & fuzzy matching helpers for Pt. 1 / Pt. 2 pairing and cross-feed deduplication
   function parsePartAndKey(title) {
     const raw = (title || "").trim();
     const partRegex = /[\(\[\-\s]*(?:pt\.?|part)\s*([123])[\)\]]*/i;
@@ -172,16 +172,73 @@
       .trim()
       .toLowerCase();
 
-    return { part, pairKey: cleaned, isPaytchLabeled, isFreeLabeled };
+    // Strip standalone year tags (e.g., "26" or "2026" in "Gobble Gobble 26") for fuzzy matching
+    const baseKey = cleaned
+      .replace(/\b(?:20)?2\d\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    return { part, pairKey: cleaned, baseKey: baseKey || cleaned, isPaytchLabeled, isFreeLabeled };
   }
 
-  function normalizeFullTitle(title) {
-    return (title || "")
-      .replace(/^ep(?:isode)?\.?\s*\d+\s*[-:\s]+/i, "")
-      .replace(/[^a-z0-9\s]/gi, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toLowerCase();
+  function levenshtein(a, b) {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    const curr = new Array(b.length + 1);
+    for (let i = 1; i <= a.length; i++) {
+      curr[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      }
+      for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+    }
+    return prev[b.length];
+  }
+
+  function titlesRoughlyMatch(epA, epB) {
+    const kA = epA.pairKey || "";
+    const kB = epB.pairKey || "";
+    if (!kA || !kB) return false;
+    if (kA === kB) return true;
+
+    const bA = epA.baseKey || kA;
+    const bB = epB.baseKey || kB;
+    if (bA.length >= 3 && bA === bB) return true;
+
+    // Prefix / containment check (e.g., "gobble gobble" inside "gobble gobble 26")
+    const shorter = bA.length <= bB.length ? bA : bB;
+    const longer = bA.length <= bB.length ? bB : bA;
+    if (shorter.length >= 5 && longer.includes(shorter)) {
+      // Avoid matching sequel numbers like "incestors 1" vs "incestors 2"
+      const numA = kA.match(/\b([1-9])\b/);
+      const numB = kB.match(/\b([1-9])\b/);
+      if (numA && numB && numA[1] !== numB[1]) return false;
+      return true;
+    }
+
+    // Word-level Jaccard overlap
+    const wordsA = new Set(bA.split(" ").filter((w) => w.length >= 2));
+    const wordsB = new Set(bB.split(" ").filter((w) => w.length >= 2));
+    if (wordsA.size > 0 && wordsB.size > 0) {
+      let inter = 0;
+      for (const w of wordsA) {
+        if (wordsB.has(w)) inter++;
+      }
+      const union = wordsA.size + wordsB.size - inter;
+      if (union > 0 && inter / union >= 0.6) return true;
+    }
+
+    // Small typo tolerance via edit distance
+    const maxLen = Math.max(bA.length, bB.length);
+    if (maxLen >= 5) {
+      const dist = levenshtein(bA, bB);
+      if (1 - dist / maxLen >= 0.78) return true;
+    }
+
+    return false;
   }
 
   function enrichEpisode(ep, source) {
@@ -192,57 +249,67 @@
       id: ep.id || `${source || ep.source}:${ep.guid || ep.audioUrl}`,
       part: ep.part ?? parsed.part,
       pairKey: parsed.pairKey || ep.pairKey || "",
+      baseKey: parsed.baseKey || parsed.pairKey || ep.pairKey || "",
       isPaytchLabeled: parsed.isPaytchLabeled,
       isFreeLabeled: parsed.isFreeLabeled
     };
   }
 
-  // Detect whether a Patreon item is a cross-posted duplicate of a public Libsyn episode
-  function findDuplicatePublicMatch(pat, publicByKey) {
-    if (!pat.pairKey || pat.pairKey.length < 3) return null;
-    const candidates = publicByKey.get(pat.pairKey);
-    if (!candidates || candidates.length === 0) return null;
+  // Detect whether a Patreon item is a cross-posted duplicate of ANY public Libsyn episode
+  function findDuplicatePublicMatch(pat, publicList) {
+    // Hard safeguard 1: never treat a Patreon Pt. 2 / Pt. 3 as a duplicate of a Pt. 1 / unnumbered episode
+    if (pat.part && pat.part >= 2) {
+      // Only allow duplicate match if a public episode ALSO has that exact same part >= 2
+      const exactPartCandidates = publicList.filter((pub) => pub.part === pat.part);
+      if (exactPartCandidates.length === 0) return null;
+      publicList = exactPartCandidates;
+    }
 
     const DAY_MS = 24 * 60 * 60 * 1000;
-    const patFull = normalizeFullTitle(pat.title);
 
-    for (const pub of candidates) {
-      // Never treat a Patreon Pt. 2 / Pt. 3 as a duplicate of a Pt. 1 or unnumbered episode
-      if (pat.part && pat.part >= 2 && pub.part !== pat.part) continue;
-
-      // Never hide episodes explicitly labeled Paytch / Patreon / Bonus unless public shares that exact label
+    for (const pub of publicList) {
+      // Hard safeguard 2: never hide episodes explicitly labeled Paytch / Patreon / Bonus
       if (pat.isPaytchLabeled && !pub.isPaytchLabeled) continue;
 
-      // Require close publish dates when both timestamps are available
       const hasBothDates = Boolean(pat.timestamp && pub.timestamp);
       const dayDiff = hasBothDates ? Math.abs(pat.timestamp - pub.timestamp) / DAY_MS : 0;
       if (hasBothDates && dayDiff > 21) continue;
 
       const hasBothDurations = pat.duration > 60 && pub.duration > 60;
       const durDiff = hasBothDurations ? Math.abs(pat.duration - pub.duration) : null;
+      const similarTitle = titlesRoughlyMatch(pat, pub);
 
-      // Rule 1: Patreon item explicitly says Pt. 1 (cross-post of the free Pt. 1)
-      if (pat.part === 1) {
+      // Rule 1: Exact same audio runtime (within 2 seconds) released within 10 days
+      // Catches cross-posts even when Bill/Spud gave the Patreon upload a slightly different title
+      if (hasBothDurations && durDiff <= 2 && (!hasBothDates || dayDiff <= 10)) {
+        if (similarTitle || pat.part === 1 || pat.isFreeLabeled || (durDiff <= 1 && dayDiff <= 3)) {
+          return pub;
+        }
+      }
+
+      // Rule 2: Patreon item explicitly says Pt. 1 and matches a public Pt. 1 on same week
+      if (pat.part === 1 && pub.part === 1 && (!hasBothDates || dayDiff <= 7)) {
+        if (similarTitle && (!hasBothDurations || durDiff <= 300)) return pub;
+        if (hasBothDurations && durDiff <= 15 && dayDiff <= 2) return pub;
+      }
+
+      // Rule 3: Similar/fuzzy title + explicit Pt. 1 or Free label on Patreon
+      if (similarTitle && (pat.part === 1 || pat.isFreeLabeled)) {
         if (!hasBothDurations || durDiff <= 300) return pub;
       }
 
-      // Rule 2: Patreon item explicitly says Free / Public
-      if (pat.isFreeLabeled) {
-        if (!hasBothDurations || durDiff <= 300) return pub;
-      }
-
-      // Rule 3: Exact same audio length (within 20 seconds) for the same episode title
-      if (hasBothDurations && durDiff <= 20) {
+      // Rule 4: Similar/fuzzy title + matching runtime (within 20 seconds)
+      if (similarTitle && hasBothDurations && durDiff <= 20) {
         return pub;
       }
 
-      // Rule 4: Both unnumbered with identical full title within 10 days (when duration is missing on one feed)
+      // Rule 5: Both unnumbered with matching/fuzzy title within 10 days (when duration missing on either feed)
       if (
+        similarTitle &&
         pat.part === null &&
         pub.part === null &&
         !hasBothDurations &&
-        (!hasBothDates || dayDiff <= 10) &&
-        patFull === normalizeFullTitle(pub.title)
+        (!hasBothDates || dayDiff <= 10)
       ) {
         return pub;
       }
@@ -366,7 +433,6 @@
       console.warn("Could not load static public_episodes.json:", err);
     }
 
-    // Fallback: if proxy is configured, pull Libsyn RSS live
     const proxy = getProxyUrl();
     if (proxy) {
       try {
@@ -460,7 +526,7 @@
   function rebuildAndRender() {
     const seen = new Set();
     const combined = [];
-    const publicByKey = new Map();
+    const publicList = [];
     let progressMigrated = false;
 
     for (const rawPub of state.publicEpisodes) {
@@ -469,11 +535,7 @@
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
       combined.push(ep);
-
-      if (ep.pairKey && ep.pairKey.length >= 3) {
-        if (!publicByKey.has(ep.pairKey)) publicByKey.set(ep.pairKey, []);
-        publicByKey.get(ep.pairKey).push(ep);
-      }
+      publicList.push(ep);
     }
 
     let dupCount = 0;
@@ -482,10 +544,9 @@
       const dedupeKey = ep.audioUrl || ep.id;
       if (seen.has(dedupeKey)) continue;
 
-      const matchedPub = findDuplicatePublicMatch(ep, publicByKey);
+      const matchedPub = findDuplicatePublicMatch(ep, publicList);
       if (matchedPub) {
         dupCount += 1;
-        // Carry over listening progress if user previously played the Patreon duplicate
         const patProg = state.progress[ep.id];
         const pubProg = state.progress[matchedPub.id];
         if (patProg && (!pubProg || (!pubProg.played && (patProg.played || (patProg.currentTime || 0) > (pubProg.currentTime || 0))))) {
@@ -584,7 +645,7 @@
     return list;
   }
 
-  // Group matching Public Pt. 1 + Patreon Pt. 2 episodes released near each other
+  // Group matching Public Pt. 1 + Patreon Pt. 2 episodes released near each other (with fuzzy title matching)
   function buildDisplayBlocks(episodes) {
     if (!state.groupPairs || state.patreonEpisodes.length === 0) {
       return episodes.map((ep) => ({ type: "single", episodes: [ep] }));
@@ -594,17 +655,10 @@
     const blocks = [];
     const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
 
-    const byKey = new Map();
-    for (const ep of episodes) {
-      if (!ep.pairKey || ep.pairKey.length < 3) continue;
-      if (!byKey.has(ep.pairKey)) byKey.set(ep.pairKey, []);
-      byKey.get(ep.pairKey).push(ep);
-    }
-
     for (const ep of episodes) {
       if (used.has(ep.id)) continue;
 
-      const candidates = (byKey.get(ep.pairKey) || []).filter(
+      const candidates = episodes.filter(
         (other) =>
           !used.has(other.id) &&
           other.id !== ep.id &&
@@ -612,15 +666,19 @@
           !other.isDuplicate &&
           !ep.isDuplicate &&
           !(ep.part && other.part && ep.part === other.part) &&
-          Math.abs((other.timestamp || 0) - (ep.timestamp || 0)) <= TEN_DAYS_MS
+          Math.abs((other.timestamp || 0) - (ep.timestamp || 0)) <= TEN_DAYS_MS &&
+          titlesRoughlyMatch(ep, other)
       );
 
       if (candidates.length > 0) {
-        // Prefer an explicit Pt. 2 partner over an unnumbered one
         candidates.sort((a, b) => {
-          const aScore = a.part === 2 ? 0 : 1;
-          const bScore = b.part === 2 ? 0 : 1;
-          return aScore - bScore;
+          const aExact = a.pairKey === ep.pairKey ? 0 : 1;
+          const bExact = b.pairKey === ep.pairKey ? 0 : 1;
+          if (aExact !== bExact) return aExact - bExact;
+          const aPart = a.part === 2 ? 0 : 1;
+          const bPart = b.part === 2 ? 0 : 1;
+          if (aPart !== bPart) return aPart - bPart;
+          return Math.abs((a.timestamp || 0) - (ep.timestamp || 0)) - Math.abs((b.timestamp || 0) - (ep.timestamp || 0));
         });
         const partner = candidates[0];
         used.add(ep.id);
