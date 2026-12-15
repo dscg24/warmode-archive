@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#0c0e10"/>
-  <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="#d97706" stroke-width="14"/>
-  <text x="256" y="235" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="900" font-size="116" letter-spacing="6" fill="#f3f4f6">WAR</text>
-  <text x="256" y="348" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="900" font-size="102" letter-spacing="8" fill="#d97706">MODE</text>
-</svg>
