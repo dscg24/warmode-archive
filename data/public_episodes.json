@@ -1,9 +1,23 @@
 {
   "show": "WAR MODE",
   "sourceFeed": "https://warmode.libsyn.com/rss",
-  "updatedAt": "2026-12-17T00:50:37.298509+00:00",
-  "episodeCount": 251,
+  "updatedAt": "2026-12-17T06:50:24.138820+00:00",
+  "episodeCount": 252,
   "episodes": [
+    {
+      "id": "public:6ecd5ea8-67fd-44f9-9ab4-6f527a257e56",
+      "guid": "6ecd5ea8-67fd-44f9-9ab4-6f527a257e56",
+      "source": "public",
+      "title": "SICKIE PT.1",
+      "pubDate": "2026-12-17T02:37:00+00:00",
+      "timestamp": 1797475020000,
+      "year": 2026,
+      "duration": 3297,
+      "description": "www.michaelstrange.foundation www.epsteinjustice.com www.curfewfellowshipfund.org www.patreon.com/WARMODE for pt 2",
+      "audioUrl": "https://traffic.libsyn.com/secure/warmode/S1.mp3?dest-id=2004185",
+      "part": 1,
+      "pairKey": "sickie"
+    },
     {
       "id": "public:445d04d8-1057-416b-9a28-f458c34c0fa3",
       "guid": "445d04d8-1057-416b-9a28-f458c34c0fa3",
