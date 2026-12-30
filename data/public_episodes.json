@@ -1,9 +1,23 @@
 {
   "show": "WAR MODE",
   "sourceFeed": "https://warmode.libsyn.com/rss",
-  "updatedAt": "2026-12-30T00:48:03.483774+00:00",
-  "episodeCount": 252,
+  "updatedAt": "2026-12-30T06:57:19.294122+00:00",
+  "episodeCount": 253,
   "episodes": [
+    {
+      "id": "public:6c4251b3-23de-4956-a909-b1fe9dbb75cb",
+      "guid": "6c4251b3-23de-4956-a909-b1fe9dbb75cb",
+      "source": "public",
+      "title": "Vaginality Pt.1",
+      "pubDate": "2026-12-30T04:33:00+00:00",
+      "timestamp": 1798605180000,
+      "year": 2026,
+      "duration": 3737,
+      "description": "www.michaelstrange.foundation www.epsteinjustice.com www.curfewfellowshipfund.org www.patreon.com/WARMODE for pt 2",
+      "audioUrl": "https://traffic.libsyn.com/secure/warmode/v1m.mp3?dest-id=2004185",
+      "part": 1,
+      "pairKey": "vaginality"
+    },
     {
       "id": "public:6ecd5ea8-67fd-44f9-9ab4-6f527a257e56",
       "guid": "6ecd5ea8-67fd-44f9-9ab4-6f527a257e56",
